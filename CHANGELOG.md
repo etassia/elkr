@@ -19,6 +19,11 @@ All notable changes to this project will be documented in this file.
 
 - Release v0.2.1 by @[object]
 
+### Other
+
+- Release v0.2.2 by @[object]
+- Release v0.2.1 by @[object]
+
 ## 0.2.0 (2026-11-16)
 
 ### Features
