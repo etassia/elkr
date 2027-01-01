@@ -1,0 +1,86 @@
+{
+  "dim": "0.2",
+  "notation": "express-g",
+  "title": "Complete entity level diagram of example (Page 1 of 1)",
+  "description": "EXPRESS-G entity with a self-referencing attribute, its inverse and ONEOF subtypes",
+  "graph": {
+    "id": "schema-example",
+    "layoutOptions": { "elk.algorithm": "layered", "elk.direction": "DOWN" },
+    "children": [
+      {
+        "id": "entity-person",
+        "shape": "rect",
+        "width": 140,
+        "height": 40,
+        "link": { "href": "1" },
+        "content": [{ "kind": "label", "text": "person", "role": "title" }]
+      },
+      {
+        "id": "type-STRING",
+        "shape": "rect",
+        "bars": "right",
+        "width": 120,
+        "height": 36,
+        "link": { "href": "2" },
+        "content": [{ "kind": "label", "text": "STRING", "role": "title" }]
+      },
+      {
+        "id": "entity-male",
+        "shape": "rect",
+        "width": 100,
+        "height": 36,
+        "content": [{ "kind": "label", "text": "male", "role": "title" }]
+      },
+      {
+        "id": "entity-female",
+        "shape": "rect",
+        "width": 100,
+        "height": 36,
+        "content": [{ "kind": "label", "text": "female", "role": "title" }]
+      }
+    ],
+    "edges": [
+      {
+        "id": "self-children",
+        "sources": ["entity-person"],
+        "targets": ["entity-person"],
+        "line": "solid",
+        "ends": { "target": "open-circle" },
+        "labels": [
+          { "text": "children S[0:?]", "placement": "source", "side": "right", "width": 110, "height": 18 },
+          { "text": "(INV) parents S[0:?]", "placement": "source", "side": "right", "width": 126, "height": 18 }
+        ]
+      },
+      {
+        "id": "attr-first-name",
+        "sources": ["entity-person"],
+        "targets": ["type-STRING"],
+        "line": "solid",
+        "ends": { "target": "open-circle" },
+        "labels": [
+          { "text": "first_name", "placement": "source", "side": "right", "width": 70, "height": 18 }
+        ]
+      },
+      {
+        "id": "subtype-male",
+        "sources": ["entity-person"],
+        "targets": ["entity-male"],
+        "line": "thick",
+        "ends": { "target": "open-circle" },
+        "labels": [
+          { "text": "1", "placement": "source", "side": "right", "width": 10, "height": 18 }
+        ]
+      },
+      {
+        "id": "subtype-female",
+        "sources": ["entity-person"],
+        "targets": ["entity-female"],
+        "line": "thick",
+        "ends": { "target": "open-circle" },
+        "labels": [
+          { "text": "1", "placement": "source", "side": "right", "width": 10, "height": 18 }
+        ]
+      }
+    ]
+  }
+}

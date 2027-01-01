@@ -102,6 +102,43 @@ Ports, orthogonal edge routing, edge label placement, the DIM
 adapter, and hierarchical (nested) graphs have shipped. The README's
 algorithm table above carries the per-algorithm detail.
 
+=== EXPRESS-G layout (DIM 0.2)
+
+The DIM 0.2 vocabulary (etassia/etassia-rs#113) adds the drawing
+formations ISO 10303-11 Annex D EXPRESS-G needs; elkr lays them out:
+
+* *Self-loops* — an edge whose source and target resolve to the same
+  node (`person.children`, `(INV) parents`) routes as a loop section
+  that leaves and re-enters the node's right side (quarter and three
+  quarters of its height, reaching `LOOP_EXTENT` 24 units out plus 12
+  per further loop on the same node). It no longer drops the edge.
+* *Parallel edges* — edges joining the same unordered pair of nodes
+  are spaced `PARALLEL_EDGE_SPACING` 8 units apart perpendicular to
+  the route, centred on the unshifted anchor, in edge order; explicit
+  ports pin their endpoints and are not shifted.
+* *Shape-aware anchors* — `shape` on an `ElkNode` (`rect`, the default,
+  `rounded`, `ellipse`) clips the routed endpoints onto the drawn
+  outline: ellipse anchors scale onto the ellipse through the centre,
+  rounded anchors inside a corner square of radius
+  `min(ROUNDED_RADIUS 8, half the smaller side)` project onto the corner
+  arc. Ports are clipped the same way.
+* *Label placement* — `ElkLabel` carries DIM 0.2 `placement`
+  (`source`, `middle`, `target` or a 0..1 fraction), `side` (`above`,
+  `below`, `left`, `right`), `offset` (default 0, the DIM 0.2 spec's
+  side-anchor displacement) and `role`. Labels without any of these
+  keep elkrb's CENTER placement byte-for-byte; labels with them are
+  placed along the route at the named end or fraction, offset to the
+  chosen side, with `source`/`target` placed clear of the endpoint
+  node and labels sharing a placement and side stacking outward
+  without overlap. `source`/`target` clear the node by the label's
+  projected half-extent plus the offset.
+* *Branch junctions* — the ONEOF/AND shared-trunk junction with its
+  `1`/`&` marker is not synthesised: each branch routes as an
+  independent edge from the shared source anchor, with the branch
+  marker carried as a source-side label (the documented approximation
+  in etassia/elkr#18). The `scls-j1`/fig-d21 fixtures pin that
+  approximation.
+
 == Usage
 
 The library:
@@ -117,19 +154,20 @@ The command line:
 
 ----
 elkr layout graph.json -o laid-out.json
-elkr dim document.json -o laid-out.json     # a DIM 0.1 document
+elkr dim document.json -o laid-out.json     # a DIM 0.1 or 0.2 document
 ----
 
-The DIM adapter takes a Diagram Interchange Model 0.1 document, lays
-out its embedded graph with the document's own layoutOptions, and
-merges the positions and edge sections back in — every field the
-engine does not speak (content blocks, style, notation) rides through
-untouched.
+The DIM adapter takes a Diagram Interchange Model 0.1 or 0.2 document,
+lays out its embedded graph with the document's own layoutOptions, and
+merges the positions, edge sections and label positions back in
+(recursively through nested children) — every field the engine does not
+speak (content blocks, style, notation, and the DIM 0.2 drawing
+vocabulary) rides through untouched.
 
 Spacing follows the ELK options `elk.spacing.nodeNode` (default 20) and
 `elk.layered.spacing.nodeNodeBetweenLayers` (default 60); direction follows
 `elk.direction` (`RIGHT` by default). Unknown edge endpoints are errors;
-self loops are ignored by the layered layout.
+self loops route as loop sections.
 
 == Verification
 

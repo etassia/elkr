@@ -67,6 +67,42 @@ fn a_document_without_a_graph_refuses() {
 }
 
 #[test]
+fn dim_0_2_labels_take_the_spec_defaults() {
+    // a `labels[]` entry with no placement/side/offset is the DIM 0.2
+    // default (middle, above, offset 0), not the 0.1 CENTER lift
+    let doc = serde_json::json!({
+        "dim": "0.2",
+        "notation": "express-g",
+        "graph": {
+            "id": "root",
+            "layoutOptions": { "elk.algorithm": "layered", "elk.direction": "RIGHT" },
+            "children": [
+                { "id": "a", "width": 100, "height": 40 },
+                { "id": "b", "width": 100, "height": 40 }
+            ],
+            "edges": [
+                { "id": "e", "sources": ["a"], "targets": ["b"],
+                  "labels": [
+                    { "text": "bare", "width": 40, "height": 20 },
+                    { "text": "src", "placement": "source", "side": "above", "width": 40, "height": 20 }
+                  ] }
+            ]
+        }
+    })
+    .to_string();
+    let out = layout_document(&doc).unwrap();
+    let laid: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let labels = laid["graph"]["edges"][0]["labels"].as_array().unwrap();
+    // route (100,20) -> (160,20): bare is middle/above/offset 0 -> top 0
+    assert_eq!(labels[0]["x"].as_f64().unwrap(), 130.0);
+    assert_eq!(labels[0]["y"].as_f64().unwrap(), 0.0);
+    // src is source/above/offset 0 -> center 120, top 0 (its near edge
+    // starts 20 past the source anchor)
+    assert_eq!(labels[1]["x"].as_f64().unwrap(), 120.0);
+    assert_eq!(labels[1]["y"].as_f64().unwrap(), 0.0);
+}
+
+#[test]
 fn the_document_steers_the_algorithm() {
     // force on the same document yields different coordinates than
     // layered: the document's layoutOptions reach the engine

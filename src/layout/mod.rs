@@ -65,7 +65,9 @@ pub(crate) fn apply_padding(graph: &mut ElkGraph) {
 
 /// elkrb's default edge routing: straight sections, center to center.
 /// Edges whose endpoints are not on the flat surface skip, as elkrb's
-/// EdgeRouter does; self loops skip.
+/// EdgeRouter does; self loops route as a loop section off the node's
+/// right side, and parallel edges between the same pair shift apart
+/// perpendicular to the route.
 pub(crate) fn straight_sections(graph: &mut ElkGraph) -> Result<(), LayoutError> {
     let index_of: BTreeMap<String, usize> = graph
         .children
@@ -85,29 +87,83 @@ pub(crate) fn straight_sections(graph: &mut ElkGraph) -> Result<(), LayoutError>
             .copied()
             .or_else(|| port_of.get(endpoint).copied())
     };
-    for e in graph.edges.iter_mut() {
-        let (Some(src), Some(tgt)) = (e.sources.first(), e.targets.first()) else {
+    let pairs: Vec<Option<(usize, usize)>> = graph
+        .edges
+        .iter()
+        .map(|e| {
+            let src = e.sources.first()?;
+            let tgt = e.targets.first()?;
+            Some((resolve(src)?, resolve(tgt)?))
+        })
+        .collect();
+    let offsets = routing::parallel_offsets(&pairs);
+    let mut loop_counts: BTreeMap<usize, usize> = BTreeMap::new();
+    let children = &graph.children;
+    for (ei, e) in graph.edges.iter_mut().enumerate() {
+        let Some((si, ti)) = pairs[ei] else {
             continue;
         };
-        if src == tgt {
+        let src = e.sources.first().cloned().unwrap_or_default();
+        let tgt = e.targets.first().cloned().unwrap_or_default();
+        let sn = &children[si];
+        let tn = &children[ti];
+        if si == ti {
+            let index = {
+                let count = loop_counts.entry(si).or_insert(0);
+                let index = *count;
+                *count += 1;
+                index
+            };
+            let section = routing::self_loop_section(
+                &e.id,
+                &sn.id,
+                sn.shape.as_deref(),
+                sn.x.unwrap_or(0.0),
+                sn.y.unwrap_or(0.0),
+                sn.width.unwrap_or(crate::elk::DEFAULT_NODE_WIDTH),
+                sn.height.unwrap_or(crate::elk::DEFAULT_NODE_HEIGHT),
+                index,
+            );
+            e.sections.push(section);
+            routing::place_labels(e);
             continue;
         }
-        let (Some(si), Some(ti)) = (resolve(src), resolve(tgt)) else {
-            continue;
-        };
-        let sn = &graph.children[si];
-        let tn = &graph.children[ti];
         let center = |n: &crate::elk::ElkNode| Point {
             x: n.x.unwrap_or(0.0) + n.width.unwrap_or(crate::elk::DEFAULT_NODE_WIDTH) / 2.0,
             y: n.y.unwrap_or(0.0) + n.height.unwrap_or(crate::elk::DEFAULT_NODE_HEIGHT) / 2.0,
         };
         // an endpoint naming one of the node's ports anchors there
-        let start = ports::port_anchor(sn, src)
+        let mut start = ports::port_anchor(sn, &src)
             .map(|(x, y)| Point { x, y })
             .unwrap_or_else(|| center(sn));
-        let end = ports::port_anchor(tn, tgt)
+        let mut end = ports::port_anchor(tn, &tgt)
             .map(|(x, y)| Point { x, y })
             .unwrap_or_else(|| center(tn));
+        // parallel edges between the same pair shift apart perpendicular
+        // to the route; explicit ports pin their endpoints
+        let pinned =
+            ports::port_anchor(sn, &src).is_some() || ports::port_anchor(tn, &tgt).is_some();
+        if offsets[ei] != 0.0 && !pinned {
+            let horizontal = (end.x - start.x).abs() >= (end.y - start.y).abs();
+            let extent = if horizontal {
+                sn.height
+                    .unwrap_or(crate::elk::DEFAULT_NODE_HEIGHT)
+                    .min(tn.height.unwrap_or(crate::elk::DEFAULT_NODE_HEIGHT))
+            } else {
+                sn.width
+                    .unwrap_or(crate::elk::DEFAULT_NODE_WIDTH)
+                    .min(tn.width.unwrap_or(crate::elk::DEFAULT_NODE_WIDTH))
+            };
+            let limit = (extent / 2.0 - 1.0).max(0.0);
+            let delta = offsets[ei].clamp(-limit, limit);
+            if horizontal {
+                start.y += delta;
+                end.y += delta;
+            } else {
+                start.x += delta;
+                end.x += delta;
+            }
+        }
         let bends = if routing::orthogonal(e) {
             routing::orthogonal_bends(start, end)
         } else {

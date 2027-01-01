@@ -64,7 +64,8 @@ impl LayoutAlgorithm for Force {
             .map(|(i, n)| (n.id.clone(), i))
             .collect();
 
-        // edges with both endpoints on the flat surface; self loops skip
+        // edges with both endpoints on the flat surface; self loops exert
+        // no spring force (their sections still route below)
         let mut edges: Vec<(usize, usize)> = Vec::new();
         for e in &graph.edges {
             let (Some(src), Some(tgt)) = (e.sources.first(), e.targets.first()) else {
@@ -171,16 +172,37 @@ impl LayoutAlgorithm for Force {
         }
 
         // ---- edge sections: straight, center to center (elkrb's
-        // EdgeRouter#route_node_to_node default) ----
+        // EdgeRouter#route_node_to_node default); self loops route as a
+        // loop off the node's right side ----
+        let mut loop_counts: std::collections::BTreeMap<usize, usize> =
+            std::collections::BTreeMap::new();
+        let children = &graph.children;
         for e in graph.edges.iter_mut() {
             let (Some(src), Some(tgt)) = (e.sources.first(), e.targets.first()) else {
                 continue;
             };
-            if src == tgt {
+            let sn = &children[index_of[src.as_str()]];
+            let tn = &children[index_of[tgt.as_str()]];
+            if sn.id == tn.id {
+                let si = index_of[src.as_str()];
+                let index = {
+                    let count = loop_counts.entry(si).or_insert(0);
+                    let index = *count;
+                    *count += 1;
+                    index
+                };
+                e.sections.push(super::routing::self_loop_section(
+                    &e.id,
+                    &sn.id,
+                    sn.shape.as_deref(),
+                    sn.x.unwrap_or(0.0),
+                    sn.y.unwrap_or(0.0),
+                    sn.width.unwrap_or(DEFAULT_NODE_WIDTH),
+                    sn.height.unwrap_or(DEFAULT_NODE_HEIGHT),
+                    index,
+                ));
                 continue;
             }
-            let sn = &graph.children[index_of[src.as_str()]];
-            let tn = &graph.children[index_of[tgt.as_str()]];
             let center = |n: &crate::elk::ElkNode| Point {
                 x: n.x.unwrap_or(0.0) + n.width.unwrap_or(DEFAULT_NODE_WIDTH) / 2.0,
                 y: n.y.unwrap_or(0.0) + n.height.unwrap_or(DEFAULT_NODE_HEIGHT) / 2.0,
