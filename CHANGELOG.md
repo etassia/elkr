@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 - Set release version to v0.2.1 by @[object]
 - Release v0.3.0 by @[object]
 
+### Other
+
+- Release v0.2.1 by @[object]
+
 ## 0.2.0 (2026-11-16)
 
 ### Features
