@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file.
 
 - Self-loop routes, label placement, parallel edges and shape anchors for EXPRESS-G by @[object]
 
+### Added
+
+- Self-loop routes, label placement, parallel edges and shape anchors for EXPRESS-G by @[object]
+
+### Other
+
+- Set release version to v0.2.1 by @[object]
+- Release v0.3.0 by @[object]
+
 ## 0.2.0 (2026-11-16)
 
 ### Features
