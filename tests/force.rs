@@ -14,6 +14,7 @@ fn node(id: &str, w: f64, h: f64) -> ElkNode {
         children: Vec::new(),
         labels: Vec::new(),
         ports: Vec::new(),
+        shape: None,
     }
 }
 
@@ -221,14 +222,24 @@ fn bare_and_elk_prefixed_options_agree() {
 }
 
 #[test]
-fn self_loop_is_ignored() {
+fn self_loop_routes_a_loop() {
     let mut g = graph_with_options(
         vec![node("a", 40.0, 40.0)],
         vec![edge("loop", "a", "a")],
         &force_options(),
     );
     layout::by_name("force").unwrap().layout(&mut g).unwrap();
-    assert!(g.edges[0].sections.is_empty());
+    let section = &g.edges[0].sections[0];
+    let a = &g.children[0];
+    let (ax, ay) = (a.x.unwrap(), a.y.unwrap());
+    assert_eq!(section.bend_points.len(), 2);
+    assert_eq!(section.start_point.x, ax + 40.0);
+    assert_eq!(section.end_point.x, ax + 40.0);
+    assert!(section.start_point.y < section.end_point.y);
+    assert!(section.bend_points[0].x > ax + 40.0);
+    assert_eq!(section.incoming_shape.as_deref(), Some("a"));
+    assert_eq!(section.outgoing_shape.as_deref(), Some("a"));
+    let _ = ay;
 }
 
 #[test]

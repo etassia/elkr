@@ -99,7 +99,17 @@ pub struct ElkNode {
     pub labels: Vec<ElkLabel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<ElkPort>,
+    /// The drawn outline of the node (DIM 0.2 `shape`): `rect` (the
+    /// default when absent), `rounded` or `ellipse`. The shape only
+    /// affects where edges anchor on the node boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
 }
+
+/// The shape names elkr understands. Anything else is treated as `rect`.
+pub const SHAPE_RECT: &str = "rect";
+pub const SHAPE_ROUNDED: &str = "rounded";
+pub const SHAPE_ELLIPSE: &str = "ellipse";
 
 /// A fixed connection point on a node's boundary. The side may stay
 /// undefined; the constraint pass detects it from the position.
@@ -127,7 +137,7 @@ fn default_port_index() -> i64 {
     -1
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ElkLabel {
     pub text: String,
@@ -139,6 +149,112 @@ pub struct ElkLabel {
     pub width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
+    /// Where along the edge route the label sits (DIM 0.2
+    /// `labels[].placement`). Absent keeps elkrb's CENTER placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<LabelPlacement>,
+    /// Which side of the route the label sits on (DIM 0.2 `labels[].side`).
+    /// Absent means `above`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<LabelSide>,
+    /// Gap between the label box and the route (or its endpoint node);
+    /// default 5.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f64>,
+    /// Free-form role carried through untouched (DIM 0.2 `labels[].role`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
+/// A label placement along the edge route: the named ends/middle, or a
+/// fraction of the route length from the source (0.0..=1.0).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LabelPlacement {
+    Source,
+    Middle,
+    Target,
+    Fraction(f64),
+}
+
+impl LabelPlacement {
+    /// The arc-length fraction this placement names, if fixed. `Source`
+    /// and `Target` are resolved by the label pass to a clearance
+    /// distance from the endpoint rather than a bare fraction.
+    pub fn fraction(self) -> Option<f64> {
+        match self {
+            LabelPlacement::Middle => Some(0.5),
+            LabelPlacement::Fraction(t) => Some(t.clamp(0.0, 1.0)),
+            LabelPlacement::Source | LabelPlacement::Target => None,
+        }
+    }
+}
+
+impl std::fmt::Display for LabelPlacement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LabelPlacement::Source => f.write_str("source"),
+            LabelPlacement::Middle => f.write_str("middle"),
+            LabelPlacement::Target => f.write_str("target"),
+            LabelPlacement::Fraction(t) => write!(f, "{t}"),
+        }
+    }
+}
+
+impl Serialize for LabelPlacement {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            LabelPlacement::Source => serializer.serialize_str("source"),
+            LabelPlacement::Middle => serializer.serialize_str("middle"),
+            LabelPlacement::Target => serializer.serialize_str("target"),
+            LabelPlacement::Fraction(t) => serializer.serialize_f64(*t),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for LabelPlacement {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PlacementVisitor;
+        impl<'de> serde::de::Visitor<'de> for PlacementVisitor {
+            type Value = LabelPlacement;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("\"source\", \"middle\", \"target\" or a number between 0 and 1")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                match value {
+                    "source" => Ok(LabelPlacement::Source),
+                    "middle" => Ok(LabelPlacement::Middle),
+                    "target" => Ok(LabelPlacement::Target),
+                    other => Err(E::unknown_variant(other, &["source", "middle", "target"])),
+                }
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Self::Value, E> {
+                Ok(LabelPlacement::Fraction(value))
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(LabelPlacement::Fraction(value as f64))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(LabelPlacement::Fraction(value as f64))
+            }
+        }
+        deserializer.deserialize_any(PlacementVisitor)
+    }
+}
+
+/// The screen-space side of the route a label sits on (DIM 0.2
+/// `labels[].side`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LabelSide {
+    Above,
+    Below,
+    Left,
+    Right,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -14,6 +14,7 @@ fn node(id: &str, w: f64, h: f64) -> ElkNode {
         children: Vec::new(),
         labels: Vec::new(),
         ports: Vec::new(),
+        shape: None,
     }
 }
 

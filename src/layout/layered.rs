@@ -68,15 +68,16 @@ impl Layered {
         let index_of: BTreeMap<&str, usize> =
             nodes.iter().map(|n| (n.id.as_str(), n.order)).collect();
 
-        // edges with both endpoints on the flat surface; self loops skip
+        // edges with both endpoints on the flat surface. Self-loops do
+        // not affect layering; they are routed in the section pass
+        // below and keep their resolved pair in `resolved_pairs`.
         let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut resolved_pairs: Vec<Option<(usize, usize)>> = Vec::with_capacity(graph.edges.len());
         for e in &graph.edges {
             let (Some(src), Some(tgt)) = (e.sources.first(), e.targets.first()) else {
+                resolved_pairs.push(None);
                 continue;
             };
-            if src == tgt {
-                continue;
-            }
             let si = super::ports::endpoint_node(graph, &index_of, src).ok_or_else(|| {
                 LayoutError::UnknownNode {
                     edge: e.id.clone(),
@@ -89,7 +90,10 @@ impl Layered {
                     node: tgt.clone(),
                 }
             })?;
-            edges.push((si, ti));
+            resolved_pairs.push(Some((si, ti)));
+            if si != ti {
+                edges.push((si, ti));
+            }
         }
 
         // ---- 1. cycle breaking ----
@@ -258,28 +262,49 @@ impl Layered {
         }
 
         // ---- edge sections: straight, between direction anchors ----
-        let port_of: BTreeMap<&str, usize> = graph
-            .children
-            .iter()
-            .enumerate()
-            .flat_map(|(i, n)| n.ports.iter().map(move |p| (p.id.as_str(), i)))
-            .collect();
-        let resolve = |endpoint: &str| -> Option<usize> {
-            index_of
-                .get(endpoint)
-                .copied()
-                .or_else(|| port_of.get(endpoint).copied())
-        };
-        for e in graph.edges.iter_mut() {
-            let (Some(src), Some(tgt)) = (e.sources.first(), e.targets.first()) else {
+        let offsets = super::routing::parallel_offsets(&resolved_pairs);
+        let mut loop_counts: BTreeMap<usize, usize> = BTreeMap::new();
+        let children = &graph.children;
+        for (ei, e) in graph.edges.iter_mut().enumerate() {
+            let Some((si, ti)) = resolved_pairs[ei] else {
                 continue;
             };
-            if src == tgt {
+            let src = e.sources.first().cloned().unwrap_or_default();
+            let tgt = e.targets.first().cloned().unwrap_or_default();
+            let box_of = |i: usize| {
+                let n = &children[i];
+                (
+                    n.x.unwrap_or(0.0),
+                    n.y.unwrap_or(0.0),
+                    n.width.unwrap_or(DEFAULT_NODE_WIDTH),
+                    n.height.unwrap_or(DEFAULT_NODE_HEIGHT),
+                    n.shape.as_deref(),
+                )
+            };
+            if si == ti {
+                // self-loop: a loop leaving and re-entering the right side
+                let (x, y, w, h, shape) = box_of(si);
+                let index = {
+                    let count = loop_counts.entry(si).or_insert(0);
+                    let index = *count;
+                    *count += 1;
+                    index
+                };
+                e.sections.push(super::routing::self_loop_section(
+                    &e.id,
+                    &nodes[si].id,
+                    shape,
+                    x,
+                    y,
+                    w,
+                    h,
+                    index,
+                ));
+                super::routing::place_labels(e);
                 continue;
             }
-            let (Some(si), Some(ti)) = (resolve(src), resolve(tgt)) else {
-                continue;
-            };
+            let (sx, sy, sw, sh, sshape) = box_of(si);
+            let (tx, ty, tw, th, tshape) = box_of(ti);
             let start = anchor(
                 &nodes[si],
                 along_of[si],
@@ -287,6 +312,7 @@ impl Layered {
                 horizontal,
                 mirror,
                 false,
+                offsets[ei],
             );
             let end = anchor(
                 &nodes[ti],
@@ -295,14 +321,18 @@ impl Layered {
                 horizontal,
                 mirror,
                 true,
+                offsets[ei],
             );
-            // ports win over the side anchors when the edge names them
-            let start = super::ports::port_anchor(&graph.children[si], src)
-                .map(|(x, y)| Point { x, y })
-                .unwrap_or(start);
-            let end = super::ports::port_anchor(&graph.children[ti], tgt)
-                .map(|(x, y)| Point { x, y })
-                .unwrap_or(end);
+            // ports win over the side anchors when the edge names them;
+            // anchors (ports included) are clipped to the node's shape
+            let start = match super::ports::port_anchor(&children[si], &src) {
+                Some((px, py)) => super::routing::clip_to_shape(sshape, sx, sy, sw, sh, px, py),
+                None => super::routing::clip_to_shape(sshape, sx, sy, sw, sh, start.x, start.y),
+            };
+            let end = match super::ports::port_anchor(&children[ti], &tgt) {
+                Some((px, py)) => super::routing::clip_to_shape(tshape, tx, ty, tw, th, px, py),
+                None => super::routing::clip_to_shape(tshape, tx, ty, tw, th, end.x, end.y),
+            };
             let bends = if super::routing::orthogonal(e) {
                 super::routing::orthogonal_bends(start, end)
             } else {
@@ -343,7 +373,9 @@ fn barycenter(
 }
 
 /// The connection point on a node's direction-facing side. Sources offer
-/// their outgoing side; targets their incoming side.
+/// their outgoing side; targets their incoming side. `offset` slides the
+/// point along the side (separating parallel edges), clamped inside the
+/// side's corners.
 fn anchor(
     n: &FlatNode,
     along: f64,
@@ -351,6 +383,7 @@ fn anchor(
     horizontal: bool,
     mirror: bool,
     is_target: bool,
+    offset: f64,
 ) -> Point {
     let (x, y) = if horizontal {
         (along, across)
@@ -363,13 +396,27 @@ fn anchor(
     // under Left/Up
     let on_far_side = is_target == mirror;
     if horizontal {
+        let margin = super::routing::SIDE_MARGIN.min(n.height / 2.0);
+        let center_y = y + n.height / 2.0;
+        let anchor_y = if offset == 0.0 {
+            center_y
+        } else {
+            (center_y + offset).clamp(y + margin, y + n.height - margin)
+        };
         Point {
             x: if on_far_side { x + n.width } else { x },
-            y: y + n.height / 2.0,
+            y: anchor_y,
         }
     } else {
+        let margin = super::routing::SIDE_MARGIN.min(n.width / 2.0);
+        let center_x = x + n.width / 2.0;
+        let anchor_x = if offset == 0.0 {
+            center_x
+        } else {
+            (center_x + offset).clamp(x + margin, x + n.width - margin)
+        };
         Point {
-            x: x + n.width / 2.0,
+            x: anchor_x,
             y: if on_far_side { y + n.height } else { y },
         }
     }
